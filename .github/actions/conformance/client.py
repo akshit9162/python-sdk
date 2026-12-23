@@ -33,6 +33,8 @@ Scenarios:
 
 import asyncio
 import json
+
+import anyio
 import logging
 import os
 import sys
@@ -613,6 +615,60 @@ async def _run_auth_session(server_url: str, oauth_auth: httpx2.Auth) -> None:
                 logger.debug(f"Tool call result/error: {e}")
 
     logger.debug("Connection closed successfully")
+
+
+# SEP-3415 events: list the event types, then poll (watch) or subscribe (webhook) to each
+# for the scenario's durationMs. The harness never POSTs to the callback URL.
+EVENTS_WEBHOOK_URL = "https://conformance-test.local/mcp-events"
+
+
+async def _run_events(server_url: str, *, webhook: bool) -> None:
+    from mcp.experimental.events.client import Events
+
+    context = json.loads(os.environ.get("MCP_CONFORMANCE_CONTEXT") or "{}")
+    duration = context.get("durationMs", 5000) / 1000
+    async with Client(server_url, mode=client_mode(), extensions=[Events()]) as client:
+        events = client.extension(Events)
+        try:
+            descriptors = await events.list()
+        except Exception as exc:  # the no-extension scenario: nothing to list
+            logger.debug(f"events/list failed: {exc}")
+            await anyio.sleep(duration)
+            return
+
+        async def follow(name: str) -> None:
+            if webhook:
+                async with events.subscribe(name, url=EVENTS_WEBHOOK_URL, secret="whsec_" + "Y29uZm9ybWFuY2U=" * 2):
+                    await anyio.sleep_forever()
+            else:
+                async for batch in events.watch(name):
+                    logger.debug(f"{name}: {len(batch.events)} events")
+
+        async def guarded(name: str) -> None:
+            try:
+                await follow(name)
+            except Exception as exc:
+                logger.debug(f"{name}: ended: {exc!r}")
+
+        with anyio.move_on_after(duration):
+            async with anyio.create_task_group() as tg:
+                for d in descriptors:
+                    tg.start_soon(guarded, d.name)
+
+
+@register("events-client-poll")
+async def run_events_client_poll(server_url: str) -> None:
+    await _run_events(server_url, webhook=False)
+
+
+@register("events-client-no-extension")
+async def run_events_client_no_extension(server_url: str) -> None:
+    await _run_events(server_url, webhook=False)
+
+
+@register("events-client-webhook")
+async def run_events_client_webhook(server_url: str) -> None:
+    await _run_events(server_url, webhook=True)
 
 
 def main() -> None:
