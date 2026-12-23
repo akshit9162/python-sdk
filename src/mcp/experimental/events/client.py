@@ -68,8 +68,25 @@ class EventsClient:
         self._session = session
         self._min_poll_interval = min_poll_interval
 
+    @property
+    def supported(self) -> bool:
+        """Whether the server declared the events extension. Without it, no `events/*` request is sent."""
+        capabilities = self._session.server_capabilities
+        return capabilities is not None and EXTENSION_ID in (capabilities.extensions or {})
+
+    def _require_support(self) -> None:
+        # All events/* requests are client-initiated, so a client MUST NOT send them to a server
+        # that has not advertised the extension.
+        if not self.supported:
+            raise RuntimeError(f"the server did not declare the {EXTENSION_ID} extension")
+
     async def list(self) -> list[EventDescriptor]:
-        """Return every event type the server offers, following pagination."""
+        """Return every event type the server offers, following pagination.
+
+        Raises:
+            RuntimeError: The server did not declare the events extension.
+        """
+        self._require_support()
         descriptors: list[EventDescriptor] = []
         cursor: str | None = None
         while True:
@@ -89,6 +106,7 @@ class EventsClient:
         max_events: int | None = None,
     ) -> PollEventsResult:
         """Read the events after `cursor` once. A `None` cursor returns no events, only the current position."""
+        self._require_support()
         params = PollEventsParams(
             name=name,
             arguments=arguments,
@@ -135,7 +153,9 @@ class EventsClient:
 
         Raises:
             MCPError: The server refused the subscription, e.g. because `url` failed verification.
+            RuntimeError: The server did not declare the events extension.
         """
+        self._require_support()
         params = SubscribeEventsParams(
             name=name,
             arguments=arguments,

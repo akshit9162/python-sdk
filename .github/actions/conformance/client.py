@@ -33,8 +33,6 @@ Scenarios:
 
 import asyncio
 import json
-
-import anyio
 import logging
 import os
 import sys
@@ -42,6 +40,7 @@ from collections.abc import Callable, Coroutine
 from typing import Any, cast
 from urllib.parse import parse_qs, urlparse
 
+import anyio
 import httpx2
 import mcp_types as types
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
@@ -629,12 +628,10 @@ async def _run_events(server_url: str, *, webhook: bool) -> None:
     duration = context.get("durationMs", 5000) / 1000
     async with Client(server_url, mode=client_mode(), extensions=[Events()]) as client:
         events = client.extension(Events)
-        try:
-            descriptors = await events.list()
-        except Exception as exc:  # the no-extension scenario: nothing to list
-            logger.debug(f"events/list failed: {exc}")
+        if not events.supported:  # the no-extension scenario: send nothing
             await anyio.sleep(duration)
             return
+        descriptors = await events.list()
 
         async def follow(name: str) -> None:
             if webhook:

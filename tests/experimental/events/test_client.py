@@ -174,3 +174,23 @@ async def test_subscribe_refreshes_before_the_subscription_expires_and_unsubscri
     first, refresh = server.subscribes
     assert (first.cursor, refresh.cursor) == ("c0", "c1")
     assert refresh.delivery == first.delivery
+
+
+async def test_no_events_request_reaches_a_server_without_the_extension() -> None:
+    """All `events/*` requests are client-initiated, so a client MUST NOT send them to a server that
+    has not advertised the extension (spec-mandated): `supported` is false and every verb raises
+    before anything is sent."""
+    mcp = MCPServer("plain")
+
+    async with Client(mcp, extensions=[ClientEvents()]) as client:
+        events_client = client.extension(ClientEvents)
+        assert not events_client.supported
+        with pytest.raises(RuntimeError, match="did not declare"):
+            await events_client.list()
+        with pytest.raises(RuntimeError, match="did not declare"):
+            await events_client.poll("ping")
+        with pytest.raises(RuntimeError, match="did not declare"):
+            async with events_client.subscribe(
+                "ping", url="https://client.test/hooks", secret="whsec_" + "a" * 43 + "="
+            ):
+                pass  # pragma: no cover
