@@ -74,9 +74,15 @@ NAME_BEARING_METHODS: Final[Mapping[str, str]] = MappingProxyType(
         "tools/call": "name",
         "prompts/get": "name",
         "resources/read": "uri",
+        "events/poll": "name",
+        "events/subscribe": "name",
+        "events/unsubscribe": "name",
     }
 )
 """Method → params key whose value is mirrored as the `Mcp-Name` HTTP header.
+
+The first three rows are SEP-2243; the `events/*` rows are SEP-3415 §Streamable
+HTTP: Routing Headers. `events/list` has no `name` and carries no `Mcp-Name`.
 
 Shared by client emit (which header to send) and server validate (which body
 field to compare against), so both ends agree on the field by construction.

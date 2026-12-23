@@ -433,7 +433,14 @@ def test_decode_header_value_returns_none_for_malformed_sentinel(bad: str) -> No
 
 def test_name_bearing_methods_table_matches_spec() -> None:
     """Spec-mandated: pins the method → name-param table the client emit and server validate share."""
-    assert NAME_BEARING_METHODS == {"tools/call": "name", "prompts/get": "name", "resources/read": "uri"}
+    assert NAME_BEARING_METHODS == {
+        "tools/call": "name",
+        "prompts/get": "name",
+        "resources/read": "uri",
+        "events/poll": "name",
+        "events/subscribe": "name",
+        "events/unsubscribe": "name",
+    }
 
 
 # --- find_invalid_x_mcp_header -------------------------------------------------
