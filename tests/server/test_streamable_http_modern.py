@@ -444,6 +444,26 @@ async def test_handle_modern_request_rejects_mismatched_name_header_with_400_and
     assert response.json()["error"]["code"] == HEADER_MISMATCH
 
 
+@pytest.mark.parametrize("method", ["events/poll", "events/stream", "events/subscribe", "events/unsubscribe"])
+@pytest.mark.parametrize("name_header", [None, "wrong"])
+async def test_handle_modern_request_rejects_events_request_without_matching_name_header(
+    method: str, name_header: str | None
+) -> None:
+    """Spec-mandated (SEP-3415, Streamable HTTP routing headers): an events request whose `Mcp-Name`
+    header is missing or disagrees with `params.name` is rejected as HTTP 400 with HEADER_MISMATCH,
+    before dispatch."""
+    body = _list_tools_body()
+    body["method"] = method
+    body["params"]["name"] = "incident.created"
+    headers = {MCP_METHOD_HEADER: method}
+    if name_header is not None:
+        headers[MCP_NAME_HEADER] = name_header
+    async with _asgi_client(Server("test")) as http:
+        response = await http.post("/mcp", json=body, headers=headers)
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == HEADER_MISMATCH
+
+
 # --- SSE response mode ---------------------------------------------------------
 
 

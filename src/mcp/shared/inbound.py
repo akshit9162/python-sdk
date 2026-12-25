@@ -74,6 +74,11 @@ NAME_BEARING_METHODS: Final[Mapping[str, str]] = MappingProxyType(
         "tools/call": "name",
         "prompts/get": "name",
         "resources/read": "uri",
+        # SEP-3415 Streamable HTTP routing headers: the event name.
+        "events/poll": "name",
+        "events/stream": "name",
+        "events/subscribe": "name",
+        "events/unsubscribe": "name",
     }
 )
 """Method → params key whose value is mirrored as the `Mcp-Name` HTTP header.
