@@ -27,8 +27,17 @@ from mcp.experimental.events.types import (
     EXTENSION_ID,
     FORBIDDEN,
     NOT_FOUND,
+    UNSUPPORTED,
     PollEventsParams,
     PollEventsRequest,
+    StreamEventsParams,
+    StreamEventsRequest,
+    SubscribeEventsParams,
+    SubscribeEventsRequest,
+    UnsubscribeEventsParams,
+    UnsubscribeEventsRequest,
+    WebhookDelivery,
+    WebhookTarget,
     events_error,
 )
 from mcp.server.mcpserver import MCPServer
@@ -436,3 +445,65 @@ async def test_concurrent_connections_share_one_running_events_extension() -> No
         await first.extension(ClientEvents).poll("incident.created", {"service": "a"})
         await second.extension(ClientEvents).poll("incident.created", {"service": "b"})
         assert subscribed == ["a", "b"]
+
+
+async def _raw_error(mcp: MCPServer, request: Any) -> MCPError:
+    async with Client(mcp) as client:
+        with pytest.raises(MCPError) as exc_info:
+            await client.session.send_request(request, _RawResult)
+    return exc_info.value
+
+
+async def test_events_stream_answers_unsupported_push_rather_than_method_not_found() -> None:
+    """Push is not offered, so `events/stream` is `Unsupported` with the delivery mode (spec-mandated)."""
+    events = Events()
+    events.event("incident.created", arguments=ServiceFilter, payload=Incident)
+    request = StreamEventsRequest(params=StreamEventsParams(name="incident.created", arguments={"service": "a"}))
+
+    error = await _raw_error(MCPServer("pager", extensions=[events]), request)
+
+    assert error.code == UNSUPPORTED
+    assert error.data == {"feature": "deliveryMode", "value": "push"}
+
+
+async def test_events_stream_for_an_unknown_event_type_raises_not_found() -> None:
+    """An unknown name is `NotFound` on every mode, before the mode is considered (spec-mandated)."""
+    request = StreamEventsRequest(params=StreamEventsParams(name="nope"))
+
+    error = await _raw_error(MCPServer("pager", extensions=[Events()]), request)
+
+    assert error.code == NOT_FOUND
+    assert error.data == {"kind": "event", "name": "nope"}
+
+
+async def test_events_subscribe_without_webhooks_answers_unsupported_webhook() -> None:
+    """A poll-only server does not offer webhook delivery, so subscribing is `Unsupported` (spec-mandated)."""
+    events = Events()
+    events.event("incident.created", arguments=ServiceFilter, payload=Incident)
+    delivery = WebhookDelivery(url="https://hooks.example.com/mcp", secret="whsec_" + "A" * 43)
+    request = SubscribeEventsRequest(
+        params=SubscribeEventsParams(name="incident.created", arguments={"service": "a"}, delivery=delivery)
+    )
+
+    error = await _raw_error(MCPServer("pager", extensions=[events]), request)
+
+    assert error.code == UNSUPPORTED
+    assert error.data == {"feature": "deliveryMode", "value": "webhook"}
+
+
+async def test_events_unsubscribe_without_webhooks_finds_no_subscription() -> None:
+    """With no webhook subscriptions there is nothing to match, which is `NotFound` (spec-mandated)."""
+    events = Events()
+    events.event("incident.created", arguments=ServiceFilter, payload=Incident)
+    request = UnsubscribeEventsRequest(
+        params=UnsubscribeEventsParams(
+            name="incident.created",
+            arguments={"service": "a"},
+            delivery=WebhookTarget(url="https://hooks.example.com/mcp"),
+        )
+    )
+
+    error = await _raw_error(MCPServer("pager", extensions=[events]), request)
+
+    assert error.code == NOT_FOUND
+    assert error.data == {"kind": "subscription"}

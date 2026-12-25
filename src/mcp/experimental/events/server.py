@@ -26,7 +26,7 @@ from typing import Any, TypeVar
 import anyio
 import httpx2
 from anyio.abc import TaskGroup
-from mcp_types import INVALID_PARAMS
+from mcp_types import INVALID_PARAMS, Result
 from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 from pydantic import BaseModel, ValidationError
 
@@ -43,6 +43,7 @@ from mcp.experimental.events.types import (
     ListEventsResult,
     PollEventsParams,
     PollEventsResult,
+    StreamEventsParams,
     SubscribeEventsParams,
     SubscribeEventsResult,
     UnsubscribeEventsParams,
@@ -142,10 +143,12 @@ class Events(Extension):
         bindings = [
             MethodBinding("events/list", ListEventsParams, self._list, protocol_versions=versions),
             MethodBinding("events/poll", PollEventsParams, self._poll, protocol_versions=versions),
+            # Bound even when the mode is off: a mode an event type does not offer is
+            # `Unsupported`, not "method not found" (SEP-3415 error table).
+            MethodBinding("events/stream", StreamEventsParams, self._stream, protocol_versions=versions),
+            MethodBinding("events/subscribe", SubscribeEventsParams, self._subscribe, versions),
+            MethodBinding("events/unsubscribe", UnsubscribeEventsParams, self._unsubscribe, versions),
         ]
-        if self._webhooks is not None:
-            bindings.append(MethodBinding("events/subscribe", SubscribeEventsParams, self._subscribe, versions))
-            bindings.append(MethodBinding("events/unsubscribe", UnsubscribeEventsParams, self._unsubscribe, versions))
         return bindings
 
     @asynccontextmanager
@@ -190,11 +193,15 @@ class Events(Extension):
             next_poll_ms=int((batch.next_poll or self._poll_interval).total_seconds() * 1000),
         )
 
+    async def _stream(self, ctx: ServerRequestContext[Any, Any], params: StreamEventsParams) -> Result:
+        self._resolve(params.name, params.arguments)
+        raise events_error(UNSUPPORTED, feature="deliveryMode", value="push")
+
     async def _subscribe(
         self, ctx: ServerRequestContext[Any, Any], params: SubscribeEventsParams
     ) -> SubscribeEventsResult:
         event_type, arguments = self._resolve(params.name, params.arguments)
-        if params.delivery.mode != "webhook":
+        if params.delivery.mode != "webhook" or self._webhooks is None:
             raise events_error(UNSUPPORTED, feature="deliveryMode", value=params.delivery.mode)
         if (principal := self._principal(ctx)) is None:
             raise events_error(FORBIDDEN, reason="webhook subscriptions need an authenticated principal")
@@ -205,6 +212,8 @@ class Events(Extension):
         self, ctx: ServerRequestContext[Any, Any], params: UnsubscribeEventsParams
     ) -> UnsubscribeEventsResult:
         event_type, _ = self._resolve(params.name, params.arguments)
+        if self._webhooks is None:
+            raise events_error(NOT_FOUND, kind="subscription")
         if (principal := self._principal(ctx)) is None:
             raise events_error(FORBIDDEN, reason="webhook subscriptions need an authenticated principal")
         assert self._subscriptions is not None, "Events runs inside the server's lifespan"

@@ -26,6 +26,8 @@ __all__ = [
     "ListEventsResult",
     "ListEventsRequest",
     "PollEventsParams",
+    "StreamEventsParams",
+    "StreamEventsRequest",
     "PollEventsResult",
     "PollEventsRequest",
     "WebhookDelivery",
@@ -115,6 +117,15 @@ class PollEventsParams(RequestParams):
     max_events: int | None = Field(default=None, ge=1)
 
 
+class StreamEventsParams(RequestParams):
+    """Parameters for `events/stream` (push delivery, which this SDK does not serve)."""
+
+    name: str
+    arguments: dict[str, Any] | None = None
+    cursor: str | None = None
+    max_age_ms: int | None = Field(default=None, ge=0)
+
+
 class PollEventsResult(Result):
     """Result of `events/poll`."""
 
@@ -190,6 +201,12 @@ class ListEventsRequest(Request[ListEventsParams | None, Literal["events/list"]]
 class PollEventsRequest(Request[PollEventsParams, Literal["events/poll"]]):
     method: Literal["events/poll"] = "events/poll"
     params: PollEventsParams
+    name_param = "name"
+
+
+class StreamEventsRequest(Request[StreamEventsParams, Literal["events/stream"]]):
+    method: Literal["events/stream"] = "events/stream"
+    params: StreamEventsParams
     name_param = "name"
 
 
