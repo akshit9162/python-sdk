@@ -40,10 +40,11 @@ from mcp_types import (
     Tool,
 )
 from mcp_types.version import LATEST_MODERN_VERSION, MODERN_PROTOCOL_VERSIONS
-from pydantic import Field
+from pydantic import BaseModel, Field
 from starlette.types import Message, Receive, Scope, Send
 from trio.testing import MockClock
 
+from mcp.experimental.events.server import Events
 from mcp.server import Server, ServerRequestContext, _streamable_http_modern, runner
 from mcp.server._streamable_http_modern import (
     _SingleExchangeDispatchContext,
@@ -462,6 +463,43 @@ async def test_handle_modern_request_rejects_events_request_without_matching_nam
         response = await http.post("/mcp", json=body, headers=headers)
     assert response.status_code == 400
     assert response.json()["error"]["code"] == HEADER_MISMATCH
+
+
+class _RegionFilter(BaseModel):
+    region: Annotated[str, Field(json_schema_extra={"x-mcp-header": "Region"})]
+
+
+def _events_poll_body(region: str) -> dict[str, Any]:
+    body = _list_tools_body()
+    body["method"] = "events/poll"
+    body["params"].update(name="incident.created", arguments={"region": region}, cursor=None)
+    return body
+
+
+@pytest.mark.parametrize(
+    ("region_header", "status"),
+    [(None, 400), ("eu-west1", 400), ("us-west1", 200)],
+    ids=["missing", "mismatch", "match"],
+)
+async def test_handle_modern_request_validates_mcp_param_headers_against_an_event_types_input_schema(
+    region_header: str | None, status: int
+) -> None:
+    """Spec-mandated (SEP-3415, Streamable HTTP routing headers): an `events/poll` whose event type
+    annotates an argument with `x-mcp-header` carries it as `Mcp-Param-*`, and a missing or mismatched
+    header is rejected as HTTP 400 with HEADER_MISMATCH, as for `tools/call`."""
+    events = Events()
+    events.event("incident.created", arguments=_RegionFilter, payload=_RegionFilter)
+    headers = {MCP_METHOD_HEADER: "events/poll", MCP_NAME_HEADER: "incident.created"}
+    if region_header is not None:
+        headers["mcp-param-region"] = region_header
+    server = MCPServer("pager", extensions=[events])._lowlevel_server  # pyright: ignore[reportPrivateUsage]
+    async with _asgi_client(server) as http:
+        response = await http.post("/mcp", json=_events_poll_body("us-west1"), headers=headers)
+    assert response.status_code == status
+    if status == 400:
+        assert response.json()["error"]["code"] == HEADER_MISMATCH
+    else:
+        assert "error" not in response.json()
 
 
 # --- SSE response mode ---------------------------------------------------------

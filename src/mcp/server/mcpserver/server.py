@@ -363,6 +363,8 @@ class MCPServer(Generic[LifespanResultT]):
                 )
             handler = _version_gated(method) if method.protocol_versions is not None else method.handler
             self._lowlevel_server.add_request_handler(method.method, method.params_type, handler)
+            if method.param_header_schema is not None:
+                self._lowlevel_server.param_header_schemas[method.method] = method.param_header_schema
 
         self._lowlevel_server.extensions[extension.identifier] = extension.settings()
 

@@ -436,6 +436,15 @@ class Server(Generic[LifespanResultT]):
         before middleware runs, so it is not scoped to the caller. If it raises,
         the error is logged and the call is served unvalidated.
         """
+        self.param_header_schemas: dict[str, Callable[[str], Mapping[str, Any] | None]] = {}
+        """Per non-`tools/call` method, a lookup like `get_tool_input_schema` for the thing a request names.
+
+        Keyed by JSON-RPC method (for example `events/poll`, filled from
+        `MethodBinding.param_header_schema`). The name passed is the request's
+        `Mcp-Name` source param, and the returned schema's `x-mcp-header`
+        declarations are checked against its `Mcp-Param-*` headers and
+        `params.arguments`, with the same fail-open rules.
+        """
         self._request_handlers: dict[str, HandlerEntry[LifespanResultT]] = {}
         self._notification_handlers: dict[str, HandlerEntry[LifespanResultT]] = {}
         self._session_manager: StreamableHTTPSessionManager | None = None

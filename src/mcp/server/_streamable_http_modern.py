@@ -60,6 +60,7 @@ from mcp.shared.inbound import (
     ERROR_CODE_HTTP_STATUS,
     MCP_PARAM_HEADER_PREFIX,
     MCP_PROTOCOL_VERSION_HEADER,
+    NAME_BEARING_METHODS,
     InboundLadderRejection,
     InboundModernRoute,
     classify_inbound_request,
@@ -319,6 +320,29 @@ async def _tool_input_schema(
     return None
 
 
+def _named_param_rejection(
+    app: Server[Any], request: Request, method: str, params: Mapping[str, Any]
+) -> InboundLadderRejection | None:
+    """The same check for an extension method that registered a `param_header_schemas` lookup."""
+    lookup = app.param_header_schemas.get(method)
+    name_key = NAME_BEARING_METHODS.get(method)
+    if lookup is None or name_key is None:
+        return None
+    name = params.get(name_key)
+    raw_arguments = params.get("arguments")
+    if not isinstance(name, str) or (raw_arguments is not None and not isinstance(raw_arguments, Mapping)):
+        return None
+    arguments: Mapping[str, Any] = cast("Mapping[str, Any]", raw_arguments) if raw_arguments is not None else {}
+    try:
+        input_schema = lookup(name)
+    except Exception:
+        logger.exception("Mcp-Param header validation skipped: the %s schema lookup raised", method)
+        return None
+    if input_schema is None:
+        return None
+    return validate_mcp_param_headers(input_schema, arguments, request.headers)
+
+
 async def _mcp_param_rejection(
     app: Server[Any],
     request: Request,
@@ -333,10 +357,12 @@ async def _mcp_param_rejection(
     server's `get_tool_input_schema` when set, else from its `tools/list` handler;
     with neither there is no recognized header to validate.
     """
-    lookup = app.get_tool_input_schema
-    if req.method != "tools/call" or (lookup is None and app.get_request_handler("tools/list") is None):
-        return None
     params = req.params or {}
+    if req.method != "tools/call":
+        return _named_param_rejection(app, request, req.method, params)
+    lookup = app.get_tool_input_schema
+    if lookup is None and app.get_request_handler("tools/list") is None:
+        return None
     name = params.get("name")
     if not isinstance(name, str):
         return None

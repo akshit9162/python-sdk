@@ -19,7 +19,7 @@ extensions remain importable without constructing an `MCPServer`.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, nullcontext
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -80,6 +80,12 @@ class MethodBinding:
     params_type: type[BaseModel]
     handler: RequestHandler
     protocol_versions: frozenset[str] | None = None
+    param_header_schema: Callable[[str], Mapping[str, Any] | None] | None = None
+    """For a method whose `params.arguments` follow a named schema (an event type's
+    `inputSchema`, say), returns that schema for the name the request carries, or
+    `None`. Its `x-mcp-header` declarations are then validated against the
+    request's `Mcp-Param-*` headers on the 2026-07-28 Streamable HTTP path. The
+    method must be in `NAME_BEARING_METHODS`, which says which param is the name."""
 
     def __post_init__(self) -> None:
         if self.method in SPEC_CLIENT_METHODS:

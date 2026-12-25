@@ -139,14 +139,22 @@ class Events(Extension):
 
     def methods(self) -> Sequence[MethodBinding]:
         versions = frozenset(MODERN_PROTOCOL_VERSIONS)
+        schema = self._input_schema
         bindings = [
             MethodBinding("events/list", ListEventsParams, self._list, protocol_versions=versions),
-            MethodBinding("events/poll", PollEventsParams, self._poll, protocol_versions=versions),
+            MethodBinding("events/poll", PollEventsParams, self._poll, versions, param_header_schema=schema),
         ]
         if self._webhooks is not None:
-            bindings.append(MethodBinding("events/subscribe", SubscribeEventsParams, self._subscribe, versions))
-            bindings.append(MethodBinding("events/unsubscribe", UnsubscribeEventsParams, self._unsubscribe, versions))
+            bindings.append(MethodBinding("events/subscribe", SubscribeEventsParams, self._subscribe, versions, schema))
+            bindings.append(
+                MethodBinding("events/unsubscribe", UnsubscribeEventsParams, self._unsubscribe, versions, schema)
+            )
         return bindings
+
+    def _input_schema(self, name: str) -> dict[str, Any] | None:
+        """The `inputSchema` whose `x-mcp-header` declarations a request for `name` is checked against."""
+        event_type = self._event_types.get(name)
+        return None if event_type is None else event_type.arguments.model_json_schema()
 
     @asynccontextmanager
     async def lifespan(self) -> AsyncIterator[None]:
