@@ -42,6 +42,8 @@ from mcp.experimental.events.types import (
 
 __all__ = ["Events", "EventsClient"]
 
+_NAMED_METHODS = ("events/poll", "events/stream", "events/subscribe", "events/unsubscribe")
+
 
 class Events(ClientExtension):
     """Register with `Client(extensions=[Events()])`, then use `client.extension(Events)`.
@@ -77,7 +79,16 @@ class EventsClient:
             result = await self._session.send_request(request, ListEventsResult)
             descriptors.extend(result.events)
             if (cursor := result.next_cursor) is None:
-                return descriptors
+                break
+        for descriptor in descriptors:
+            # Mirror `x-mcp-header` arguments into `Mcp-Param-*` headers on the named requests.
+            self._session.register_param_header_schema(_NAMED_METHODS, descriptor.name, descriptor.input_schema)
+        return descriptors
+
+    async def _ensure_listed(self, name: str) -> None:
+        """List once if `name` was never listed, so its `Mcp-Param-*` headers are known."""
+        if not self._session.has_param_header_schema("events/poll", name):
+            await self.list()
 
     async def poll(
         self,
@@ -96,6 +107,7 @@ class EventsClient:
             max_age_ms=int(max_age.total_seconds() * 1000) if max_age is not None else None,
             max_events=max_events,
         )
+        await self._ensure_listed(name)
         return await self._session.send_request(PollEventsRequest(params=params), PollEventsResult)
 
     async def watch(
@@ -143,6 +155,7 @@ class EventsClient:
             cursor=cursor,
             ttl_ms=int(ttl.total_seconds() * 1000) if ttl is not None else None,
         )
+        await self._ensure_listed(name)
         result = await self._session.send_request(SubscribeEventsRequest(params=params), SubscribeEventsResult)
         async with anyio.create_task_group() as task_group:
             task_group.start_soon(self._refresh, params, result)

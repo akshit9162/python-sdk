@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cache, reduce
 from operator import or_
@@ -154,7 +154,7 @@ def _make_modern_stamp(
     protocol_version: str,
     client_info: dict[str, Any],
     capabilities: dict[str, Any],
-    resolve_param_headers: Callable[[str, Mapping[str, Any]], dict[str, str]],
+    resolve_param_headers: Callable[[str, str, Mapping[str, Any]], dict[str, str]],
     *,
     log_level: types.LoggingLevel | None = None,
 ) -> Callable[[dict[str, Any], CallOptions], None]:
@@ -185,8 +185,11 @@ def _make_modern_stamp(
         name_key = NAME_BEARING_METHODS.get(data["method"])
         if name_key is not None and isinstance(name := params.get(name_key), str):
             headers[MCP_NAME_HEADER] = encode_header_value(name)
-        if data["method"] == "tools/call" and isinstance(name := params.get("name"), str):
-            headers.update(resolve_param_headers(name, params.get("arguments") or {}))
+            arguments = params.get("arguments")
+            if isinstance(arguments, Mapping):
+                headers.update(resolve_param_headers(data["method"], name, cast("Mapping[str, Any]", arguments)))
+            elif arguments is None:
+                headers.update(resolve_param_headers(data["method"], name, {}))
 
     return stamp
 
@@ -442,6 +445,8 @@ class ClientSession:
         # `_absorb_tool_listing`, which evicts a tool's entry whenever its schema changes.
         self._tool_output_validators: dict[str, Validator] = {}
         self._x_mcp_header_maps: dict[str, dict[tuple[str, ...], str]] = {}
+        # `Mcp-Param-*` maps for named extension methods (`events/poll`, ...), by method then name.
+        self._param_header_maps: dict[str, dict[str, dict[tuple[str, ...], str]]] = {}
         self._initialize_result: types.InitializeResult | None = None
         self._discover_result: types.DiscoverResult | None = None
         self._discover_server_info: types.Implementation | None = None
@@ -1108,9 +1113,33 @@ class ClientSession:
             raise UnexpectedClaimedResult(result)
         return result
 
-    def _resolve_param_headers(self, name: str, arguments: Mapping[str, Any]) -> dict[str, str]:
-        """`Mcp-Param-*` headers for a `tools/call`, or empty when the tool was never listed."""
-        header_map = self._x_mcp_header_maps.get(name)
+    def register_param_header_schema(
+        self, methods: Iterable[str], name: str, input_schema: Mapping[str, Any] | None
+    ) -> None:
+        """Mirror `x-mcp-header` arguments as `Mcp-Param-*` headers on `methods` requests naming `name`.
+
+        For extension methods whose `params.arguments` follow a schema the server
+        listed, such as an event type's `inputSchema`; `tools/call` is handled from
+        `tools/list` already. Each method must be in `NAME_BEARING_METHODS`. A schema
+        whose annotations are invalid mirrors nothing.
+        """
+        header_map: dict[tuple[str, ...], str] = {}
+        if input_schema is not None:
+            if (reason := find_invalid_x_mcp_header(input_schema)) is not None:
+                logger.warning("not mirroring Mcp-Param headers for %r: invalid x-mcp-header (%s)", name, reason)
+            else:
+                header_map = x_mcp_header_map(input_schema)
+        for method in methods:
+            self._param_header_maps.setdefault(method, {})[name] = header_map
+
+    def has_param_header_schema(self, method: str, name: str) -> bool:
+        """Whether `register_param_header_schema` has seen `name` for `method`."""
+        return name in self._param_header_maps.get(method, {})
+
+    def _resolve_param_headers(self, method: str, name: str, arguments: Mapping[str, Any]) -> dict[str, str]:
+        """`Mcp-Param-*` headers for a named request, or empty when its schema was never listed."""
+        maps = self._x_mcp_header_maps if method == "tools/call" else self._param_header_maps.get(method, {})
+        header_map = maps.get(name)
         if header_map is None:
             return {}
         return mcp_param_headers(header_map, arguments)

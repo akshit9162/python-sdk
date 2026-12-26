@@ -4,15 +4,17 @@ Webhook delivery is covered in `test_webhooks.py`.
 """
 
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Annotated, Any
 
 import anyio
+import httpx2
 import pytest
 from inline_snapshot import snapshot
 from mcp_types import INVALID_PARAMS
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from mcp.client.client import Client
+from mcp.client.streamable_http import streamable_http_client
 from mcp.experimental.events.client import Events as ClientEvents
 from mcp.experimental.events.server import (
     EventBatch,
@@ -33,6 +35,7 @@ from mcp.experimental.events.types import (
 )
 from mcp.server.mcpserver import MCPServer
 from mcp.shared.exceptions import MCPError
+from tests.interaction._connect import BASE_URL, mounted_app
 
 pytestmark = pytest.mark.anyio
 
@@ -436,3 +439,32 @@ async def test_concurrent_connections_share_one_running_events_extension() -> No
         await first.extension(ClientEvents).poll("incident.created", {"service": "a"})
         await second.extension(ClientEvents).poll("incident.created", {"service": "b"})
         assert subscribed == ["a", "b"]
+
+
+class _RegionFilter(BaseModel):
+    region: Annotated[str, Field(json_schema_extra={"x-mcp-header": "Region"})]
+
+
+async def test_poll_over_http_mirrors_x_mcp_header_arguments_and_the_server_accepts_them() -> None:
+    """Spec-mandated (SEP-3415, Streamable HTTP routing headers): an argument the event type
+    annotates with `x-mcp-header` is sent as `Mcp-Param-*` on `events/poll`, and the server,
+    which validates it, serves the poll. The client lists the types first when it has not."""
+    events = Events()
+    events.event("incident.created", arguments=_RegionFilter, payload=_RegionFilter)
+    mcp = MCPServer("pager", extensions=[events])
+    sent: list[httpx2.Request] = []
+
+    async def record(request: httpx2.Request) -> None:
+        sent.append(request)
+
+    with anyio.fail_after(5):
+        async with (
+            mounted_app(mcp, on_request=record) as (http, _),
+            Client(streamable_http_client(f"{BASE_URL}/mcp", http_client=http), extensions=[ClientEvents()]) as client,
+        ):
+            result = await client.extension(ClientEvents).poll("incident.created", {"region": "us-west1"})
+
+    assert result.events == []
+    polls = [r for r in sent if r.headers.get("mcp-method") == "events/poll"]
+    assert [r.headers.get("mcp-param-region") for r in polls] == ["us-west1"]
+    assert any(r.headers.get("mcp-method") == "events/list" for r in sent)
